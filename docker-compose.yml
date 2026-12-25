@@ -1,0 +1,60 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: luxora_pay
+      POSTGRES_USER: luxora
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./database/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U luxora -d luxora_pay"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    restart: unless-stopped
+    env_file:
+      - ./backend/.env
+    environment:
+      # NOTE: backend/src/db.js currently runs SQLite (`node:sqlite`) locally.
+      # Wire the async PostgreSQL repository adapter using `pg` before switching DB_DRIVER=postgres.
+      DB_DRIVER: sqlite
+      SQLITE_PATH: /app/data/luxora_pay.sqlite
+      DATABASE_URL: postgresql://luxora:${POSTGRES_PASSWORD}@postgres:5432/luxora_pay
+      NODE_ENV: production
+      PORT: 8080
+    volumes:
+      - backend_data:/app/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+    expose:
+      - "8080"
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      API_DOMAIN: ${API_DOMAIN:-api.luxorapay.in}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - backend
+
+volumes:
+  pgdata:
+  backend_data:
+  caddy_data:
+  caddy_config:
